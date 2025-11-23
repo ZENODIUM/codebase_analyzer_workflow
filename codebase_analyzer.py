@@ -15,16 +15,17 @@ import sys
 import argparse
 import subprocess
 import json
+import pyfiglet
 from pathlib import Path
 from typing import Optional
 
 
 def run_command(cmd: list, description: str) -> bool:
     """Run a command and return True if successful."""
-    print(f"\n{'='*60}")
-    print(f"Step: {description}")
-    print(f"{'='*60}")
-    print(f"Running: {' '.join(cmd)}")
+    #print(f"\n{'='*60}")
+    #print(f"Step: {description}")
+    #print(f"{'='*60}")
+    #print(f"Running: {' '.join(cmd)}")
     print()
     
     try:
@@ -104,6 +105,13 @@ Examples:
     )
     
     parser.add_argument(
+        '--min-cluster-size',
+        type=int,
+        default=2,
+        help='Minimum cluster size to include in cluster graph (default: 2)'
+    )
+    
+    parser.add_argument(
         '--collection',
         type=str,
         default='python_codebase',
@@ -141,6 +149,24 @@ Examples:
         help='Path to existing JSON file (if skipping extraction)'
     )
     
+    parser.add_argument(
+        '--show-thinking',
+        action='store_true',
+        help='Show CrewAI thinking/verbose output during cluster analysis (default: False)'
+    )
+    
+    parser.add_argument(
+        '--show-diff',
+        action='store_true',
+        help='Show diff preview of code changes (default: False)'
+    )
+    
+    parser.add_argument(
+        '--apply-refactor',
+        action='store_true',
+        help='Apply refactoring changes to source files (default: False)'
+    )
+    
     args = parser.parse_args()
     
     # Get script directory
@@ -150,9 +176,16 @@ Examples:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    print("="*60)
-    print("Codebase Analyzer - Complete Workflow")
-    print("="*60)
+    print("-"*60)
+    banner1 = pyfiglet.figlet_format("Refractor",font="ansi_shadow")
+    print(banner1)
+
+
+    banner = pyfiglet.figlet_format("Radar <->", font="ansi_shadow")
+    colored_banner = f"\033[38;5;117m{banner}\033[0m"
+
+    print(colored_banner)
+    print("-"*60)
     print(f"Codebase: {args.codebase_path}")
     print(f"Output directory: {output_dir}")
     print()
@@ -172,9 +205,9 @@ Examples:
             print(f"✗ Error: Codebase path does not exist: {args.codebase_path}")
             sys.exit(1)
         
-        print("\n" + "="*60)
+        print("\n" + "-"*60)
         print("STEP 1: Extracting AST from codebase")
-        print("="*60)
+        print("-"*60)
         
         cmd = [
             sys.executable,
@@ -201,9 +234,9 @@ Examples:
     chroma_db_dir = output_dir / "chroma_db"
     
     if not args.skip_import:
-        print("\n" + "="*60)
+        print("\n" + "-"*60)
         print("STEP 2: Importing to ChromaDB with embeddings")
-        print("="*60)
+        print("-"*60)
         
         cmd = [
             sys.executable,
@@ -229,9 +262,9 @@ Examples:
     similarity_json = output_dir / "similarity_results.json"
     
     if not args.skip_similarity:
-        print("\n" + "="*60)
+        print("\n" + "-"*60)
         print("STEP 3: Finding similarity relationships")
-        print("="*60)
+        print("-"*60)
         
         cmd = [
             sys.executable,
@@ -253,9 +286,9 @@ Examples:
         print(f"✓ Using existing similarity results: {similarity_json}")
     
     # Step 4: Generate Dependency Graph
-    print("\n" + "="*60)
+    print("\n" + "-"*60)
     print("STEP 4: Generating dependency graph")
-    print("="*60)
+    print("-"*60)
     
     # Get threshold from user if not provided
     threshold = args.threshold
@@ -299,9 +332,9 @@ Examples:
     print(f"✓ Graph data saved to {graph_pkl}")
     
     # Step 5: Generate Similarity Cluster Graph
-    print("\n" + "="*60)
+    print("\n" + "-"*60)
     print("STEP 5: Generating similarity cluster graph")
-    print("="*60)
+    print("-"*60)
     
     cluster_graph_output = output_dir / "similarity_cluster_graph.png"
     clusters_json = output_dir / "clusters.json"
@@ -312,7 +345,8 @@ Examples:
         str(similarity_json),
         "--threshold", str(threshold),
         "--output", str(cluster_graph_output),
-        "--clusters-json", str(clusters_json)
+        "--clusters-json", str(clusters_json),
+        "--min-cluster-size", str(args.min_cluster_size)
     ]
     
     if not run_command(cmd, "Similarity Cluster Graph Generation"):
@@ -323,9 +357,9 @@ Examples:
     print(f"✓ Clusters data saved to {clusters_json}")
     
     # Step 6: Analyze Clusters with AI Agent
-    print("\n" + "="*60)
+    print("\n" + "-"*60)
     print("STEP 6: Analyzing clusters with AI Agent")
-    print("="*60)
+    print("-"*60)
     
     cluster_analysis_output = output_dir / "cluster_analysis.txt"
     
@@ -345,6 +379,14 @@ Examples:
         "--output", str(cluster_analysis_output)
     ]
     
+    # Add flags if requested
+    if args.show_thinking:
+        cmd.append("--show-thinking")
+    if args.show_diff:
+        cmd.append("--show-diff")
+    if args.apply_refactor:
+        cmd.append("--apply-refactor")
+    
     if not run_command(cmd, "Cluster Analysis with AI Agent"):
         print("✗ Cluster analysis failed.")
         # Don't exit, as this is optional
@@ -352,9 +394,9 @@ Examples:
         print(f"✓ Cluster analysis saved to {cluster_analysis_output}")
     
     # Summary
-    print("\n" + "="*60)
+    print("\n" + "-"*60)
     print("WORKFLOW COMPLETE!")
-    print("="*60)
+    print("-"*60)
     print(f"\nGenerated files in {output_dir}:")
     print(f"  - {json_file.name} (AST extraction)")
     print(f"  - {chroma_db_dir.name}/ (ChromaDB database)")

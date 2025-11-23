@@ -10,20 +10,26 @@ import os
 import sys
 import ast
 import argparse
+import difflib
+import re
+import warnings
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from crewai import Agent, Task, Crew, LLM
 from crewai.tools import BaseTool
 from dotenv import load_dotenv
+
+# Global flag for showing warnings
+_show_warnings = False
+
+# Suppress all warnings by default
+warnings.filterwarnings('ignore')
 
 # Load environment variables
 load_dotenv()
 
 # Configure Gemini LLM
 gemini_api_key = os.getenv("GEMINI_API_KEY")
-if not gemini_api_key:
-    print("Warning: GEMINI_API_KEY not found in environment variables")
-    print("Please set GEMINI_API_KEY in your .env file")
 
 gemini_llm = LLM(
      model='gemini/gemini-2.5-pro',  # Can change to 'gemini/gemini-3-pro-preview' if needed
@@ -131,56 +137,10 @@ def get_function_metadata(func_id: str) -> dict:
 
 
 def get_function_source(func_id: str) -> dict:
-    """Retrieves the exact source code of a particular function."""
+    """Retrieves the exact source code of a particular function using AST."""
     if not _codebase_path:
         return {"status": "error", "error_message": "Codebase path not set"}
     
-    # Get metadata first to find line numbers
-    metadata_result = get_function_metadata(func_id)
-    if metadata_result["status"] != "success":
-        return metadata_result
-    
-    metadata = metadata_result["metadata"]
-    file_path = metadata["file"]
-    start_line = metadata["line"]
-    end_line = metadata.get("end_line", start_line)
-    
-    # Resolve file path
-    full_file_path = None
-    if os.path.isabs(file_path):
-        full_file_path = file_path
-    else:
-        # Try relative to codebase path
-        full_file_path = os.path.join(_codebase_path, file_path)
-        if not os.path.exists(full_file_path):
-            # Try with different path separators
-            normalized = file_path.replace("\\", "/")
-            full_file_path = os.path.join(_codebase_path, normalized)
-    
-    if not os.path.exists(full_file_path):
-        return {"status": "error", "error_message": f"File not found: {file_path}"}
-    
-    try:
-        with open(full_file_path, 'r', encoding='utf-8') as f:
-            lines = f.readlines()
-        
-        # Extract function source (line numbers are 1-indexed)
-        source_lines = lines[start_line - 1:end_line]
-        source_code = ''.join(source_lines)
-        
-        return {
-            "status": "success",
-            "source": source_code,
-            "file": file_path,
-            "line": start_line,
-            "end_line": end_line
-        }
-    except Exception as e:
-        return {"status": "error", "error_message": f"Error reading file: {str(e)}"}
-
-
-def get_call_sites(func_id: str) -> dict:
-    """Returns all the places where a function is called."""
     if not _ast_data:
         return {"status": "error", "error_message": "AST data not loaded"}
     
@@ -188,42 +148,136 @@ def get_call_sites(func_id: str) -> dict:
     if "::" not in func_id:
         return {"status": "error", "error_message": f"Invalid function ID format: {func_id}"}
     
-    file_path, func_name = func_id.split("::", 1)
-    call_sites = []
+    file_path_key, func_name = func_id.split("::", 1)
     
-    # Search through all files
-    for key, file_data in _ast_data.items():
-        # Search in standalone functions
-        for func in file_data.get("functions", []):
-            for call in func.get("calls", []):
-                called_func = call.get("function", "")
-                # Check if this call matches our function
-                if called_func == func_name or called_func.endswith(f".{func_name}") or func_name in called_func:
-                    call_sites.append({
-                        "caller": f"{key}::{func.get('name')}",
-                        "file": key,
-                        "line": call.get("line"),
-                        "call": called_func
-                    })
+    # Find the file in AST data - try multiple matching strategies
+    file_data = None
+    actual_file_path = None
+    
+    for key, data in _ast_data.items():
+        # Try exact match
+        if key == file_path_key:
+            file_data = data
+            actual_file_path = key
+            break
+        # Try with normalized separators
+        normalized_key = key.replace("\\", "/")
+        normalized_func = file_path_key.replace("\\", "/")
+        if normalized_key == normalized_func or key.endswith(file_path_key) or file_path_key in key:
+            file_data = data
+            actual_file_path = key
+            break
+    
+    if not file_data:
+        return {"status": "error", "error_message": f"File not found in AST data: {file_path_key}"}
+    
+    # Get function metadata to find line numbers
+    metadata_result = get_function_metadata(func_id)
+    if metadata_result["status"] != "success":
+        return metadata_result
+    
+    metadata = metadata_result["metadata"]
+    start_line = metadata["line"]
+    end_line = metadata.get("end_line", start_line)
+    
+    # Resolve actual file path
+    full_file_path = None
+    if os.path.isabs(actual_file_path):
+        full_file_path = actual_file_path
+    else:
+        # Try relative to codebase path
+        full_file_path = os.path.join(_codebase_path, actual_file_path)
+        if not os.path.exists(full_file_path):
+            # Try with different path separators
+            normalized = actual_file_path.replace("\\", "/")
+            full_file_path = os.path.join(_codebase_path, normalized)
+        if not os.path.exists(full_file_path):
+            # Try just the filename
+            filename = os.path.basename(actual_file_path)
+            for root, dirs, files in os.walk(_codebase_path):
+                if filename in files:
+                    full_file_path = os.path.join(root, filename)
+                    break
+    
+    if not full_file_path or not os.path.exists(full_file_path):
+        return {"status": "error", "error_message": f"File not found: {actual_file_path}. Tried: {full_file_path}"}
+    
+    try:
+        # Read file and parse with AST to get exact function
+        with open(full_file_path, 'r', encoding='utf-8') as f:
+            source_code = f.read()
         
-        # Search in class methods
-        for cls in file_data.get("classes", []):
-            for method in cls.get("methods", []):
-                for call in method.get("calls", []):
-                    called_func = call.get("function", "")
-                    if called_func == func_name or called_func.endswith(f".{func_name}") or func_name in called_func:
-                        call_sites.append({
-                            "caller": f"{key}::{cls.get('name')}.{method.get('name')}",
-                            "file": key,
-                            "line": call.get("line"),
-                            "call": called_func
-                        })
-    
-    return {
-        "status": "success",
-        "call_sites": call_sites,
-        "count": len(call_sites)
-    }
+        # Parse with AST to extract exact function
+        tree = ast.parse(source_code, filename=full_file_path)
+        
+        # Find the function node
+        func_node = None
+        if "." in func_name:
+            # It's a method: Class.method
+            class_name, method_name = func_name.split(".", 1)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ClassDef) and node.name == class_name:
+                    for item in node.body:
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == method_name:
+                            func_node = item
+                            break
+                    if func_node:
+                        break
+        else:
+            # It's a standalone function
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func_name:
+                    func_node = node
+                    break
+        
+        if func_node:
+            # Extract exact function source using line numbers from AST
+            lines = source_code.splitlines(keepends=True)
+            # AST line numbers are 1-indexed
+            start = func_node.lineno - 1
+            # Get end line - use end_lineno if available, otherwise estimate
+            if hasattr(func_node, 'end_lineno') and func_node.end_lineno:
+                end = func_node.end_lineno
+            else:
+                # Estimate end by finding last line of function body
+                end = start
+                if func_node.body:
+                    for stmt in ast.walk(func_node):
+                        if hasattr(stmt, 'lineno') and stmt.lineno:
+                            end = max(end, stmt.lineno)
+            
+            # Extract function source
+            if end > len(lines):
+                end = len(lines)
+            function_source = ''.join(lines[start:end])
+            
+            return {
+                "status": "success",
+                "source": function_source,
+                "file": actual_file_path,
+                "line": func_node.lineno,
+                "end_line": end
+            }
+        else:
+            # Fallback to line-based extraction
+            lines = source_code.splitlines(keepends=True)
+            if start_line <= len(lines):
+                end = min(end_line, len(lines))
+                function_source = ''.join(lines[start_line - 1:end])
+                return {
+                    "status": "success",
+                    "source": function_source,
+                    "file": actual_file_path,
+                    "line": start_line,
+                    "end_line": end
+                }
+            else:
+                return {"status": "error", "error_message": f"Function not found in AST: {func_name}"}
+                
+    except SyntaxError as e:
+        return {"status": "error", "error_message": f"Syntax error in file: {str(e)}"}
+    except Exception as e:
+        return {"status": "error", "error_message": f"Error reading file: {str(e)}"}
 
 
 def get_similarity_scores(func_id: str) -> dict:
@@ -270,15 +324,6 @@ class GetFunctionSourceTool(BaseTool):
         return json.dumps(result, indent=2)
 
 
-class GetCallSitesTool(BaseTool):
-    name: str = "Get Function Call Sites"
-    description: str = "Returns all the places where a function is called. Input should be function ID in format 'file_path::function_name' or 'file_path::Class.method'"
-    
-    def _run(self, func_id: str) -> str:
-        result = get_call_sites(func_id)
-        return json.dumps(result, indent=2)
-
-
 class GetSimilarityScoresTool(BaseTool):
     name: str = "Get Similarity Scores"
     description: str = "Gets similarity scores for a function (used for displaying output). Input should be function ID in format 'file_path::function_name' or 'file_path::Class.method'"
@@ -288,7 +333,31 @@ class GetSimilarityScoresTool(BaseTool):
         return json.dumps(result, indent=2)
 
 
-def analyze_cluster(cluster_data: Dict, threshold: float) -> str:
+def colorize_diff(diff_text: str) -> str:
+    """Colorize diff output: green for additions (+), red for deletions (-)."""
+    # ANSI color codes from printte.py
+    RED_BG = "\033[38;5;15;48;5;124m"  # White text on muted red background
+    GREEN_BG = "\033[38;5;15;48;5;22m"  # White text on dark green background
+    RESET = "\033[0m"
+    
+    lines = diff_text.splitlines(keepends=True)
+    colorized_lines = []
+    
+    for line in lines:
+        if line.startswith('+') and not line.startswith('+++'):
+            # Addition line - green
+            colorized_lines.append(f"{GREEN_BG}{line}{RESET}")
+        elif line.startswith('-') and not line.startswith('---'):
+            # Deletion line - red
+            colorized_lines.append(f"{RED_BG}{line}{RESET}")
+        else:
+            # Context or header line - no color
+            colorized_lines.append(line)
+    
+    return ''.join(colorized_lines)
+
+
+def analyze_cluster(cluster_data: Dict, threshold: float, verbose: bool = True) -> str:
     """Analyze a single cluster using the AI agent."""
     functions = cluster_data["functions"]
     similarity_scores = cluster_data.get("similarity_scores", {})
@@ -302,18 +371,16 @@ Analyze the following cluster of similar functions:
 Cluster ID: {cluster_data['cluster_id']}
 Number of functions: {cluster_data['size']}
 Threshold: {threshold}
-Average similarity: {cluster_data.get('avg_similarity', 0.0):.3f}
-Min similarity: {cluster_data.get('min_similarity', 0.0):.3f}
-Max similarity: {cluster_data.get('max_similarity', 0.0):.3f}
 
 Functions in cluster:
 {functions_list}
 
+Note: Use the get_similarity_scores tool for each function to get actual similarity data and analyze the relationships between functions in this cluster.
+
 Use the provided tools to:
 1. Get metadata for each function using get_function_metadata
 2. Get source code for each function using get_function_source
-3. Get call sites for each function using get_call_sites
-4. Analyze similarity scores using get_similarity_scores
+3. Analyze similarity scores using get_similarity_scores
 
 Then provide a comprehensive analysis in this EXACT format:
 
@@ -324,13 +391,8 @@ Functions:
 
 Cluster Type: [Category/type of these functions]
 
-Redundant? [YES/NO]
-
-Similarity Summary:
-  - Avg similarity: {cluster_data.get('avg_similarity', 0.0):.3f}
-  - Min similarity: {cluster_data.get('min_similarity', 0.0):.3f}
-  - Max similarity: {cluster_data.get('max_similarity', 0.0):.3f}
-  - Redundancy confidence: [LOW/MEDIUM/HIGH]
+Similarity Analysis:
+  [Analyze the similarity scores between functions in this cluster. Use get_similarity_scores tool to get actual similarity data for each function. Provide meaningful analysis of how similar these functions are, including specific similarity scores between pairs if relevant.]
 
 Behavior Comparison:
   - Shared behavior:
@@ -343,6 +405,24 @@ Unified Function (proposed):
 
 Refactor Plan:
   [Numbered steps for refactoring]
+
+Code Changes:
+  For each function that needs to be changed, provide:
+  
+  Function: [function_id]
+  File: [file_path]
+  
+  Original Code:
+  ```python
+  [original function code here]
+  ```
+  
+  Modified Code:
+  ```python
+  [modified function code here]
+  ```
+  
+  [Repeat for each function that needs changes]
 
 Impact:
   - Functions: [count]
@@ -363,7 +443,6 @@ Suggested Tests:
     tools = [
         GetFunctionMetadataTool(),
         GetFunctionSourceTool(),
-        GetCallSitesTool(),
         GetSimilarityScoresTool()
     ]
     
@@ -374,7 +453,7 @@ Suggested Tests:
         backstory="""You are an expert code analyst with years of experience in 
         identifying code duplication, redundancy, and refactoring opportunities. 
         You excel at analyzing similar functions and proposing unified solutions.""",
-        verbose=True,
+        verbose=verbose,
         allow_delegation=False,
         tools=tools,
         llm=gemini_llm
@@ -391,7 +470,7 @@ Suggested Tests:
     crew = Crew(
         agents=[agent],
         tasks=[task],
-        verbose=True
+        verbose=verbose
     )
     
     # Execute
@@ -449,7 +528,55 @@ def main():
         help='Output file for analysis results (default: stdout)'
     )
     
+    parser.add_argument(
+        '--show-thinking',
+        action='store_true',
+        help='Show CrewAI thinking/verbose output (default: False)'
+    )
+    
+    parser.add_argument(
+        '--show-diff',
+        action='store_true',
+        help='Show diff preview of code changes (default: False)'
+    )
+    
+    parser.add_argument(
+        '--apply-refactor',
+        action='store_true',
+        help='Apply refactoring changes to source files (default: False)'
+    )
+    
+    parser.add_argument(
+        '--show-warnings',
+        action='store_true',
+        help='Show warnings (default: False, warnings are suppressed)'
+    )
+    
+    parser.add_argument(
+        '--show-agent-output',
+        action='store_true',
+        help='Show agent analysis output for each cluster (default: False)'
+    )
+    
     args = parser.parse_args()
+    
+    # Set global warning flag
+    global _show_warnings
+    _show_warnings = args.show_warnings
+    
+    # Configure warnings based on flag
+    if _show_warnings:
+        warnings.filterwarnings('default')
+    else:
+        warnings.filterwarnings('ignore')
+    
+    # Show GEMINI_API_KEY warning if flag is set
+    if not gemini_api_key and _show_warnings:
+        print("Warning: GEMINI_API_KEY not found in environment variables")
+        print("Please set GEMINI_API_KEY in your .env file")
+    
+    # Determine verbose setting (default: False, only True if --show-thinking is set)
+    verbose = args.show_thinking
     
     # Load data
     print("Loading data...")
@@ -468,29 +595,92 @@ def main():
     
     print(f"Found {len(clusters)} clusters to analyze")
     
+    # Import refactor utilities
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from refactor_applier import extract_code_changes, generate_diff, apply_code_change, save_code_changes
+    
     # Analyze each cluster
     results = []
+    all_code_changes = []
+    
     for i, cluster in enumerate(clusters, 1):
-        print(f"\n{'='*60}")
+        print(f"\n{'-'*60}")
         print(f"Analyzing Cluster {i}/{len(clusters)}...")
-        print(f"{'='*60}")
+        print(f"{'-'*60}")
         
-        analysis = analyze_cluster(cluster, threshold)
+        analysis = analyze_cluster(cluster, threshold, verbose)
+        
+        # Extract code changes from analysis
+        changes = extract_code_changes(analysis)
+        for change in changes:
+            change['cluster_id'] = cluster['cluster_id']
+            all_code_changes.append(change)
+        
         results.append({
             "cluster_id": cluster["cluster_id"],
-            "analysis": analysis
+            "analysis": analysis,
+            "code_changes": changes
         })
         
-        # Print analysis
-        print(f"\n=== CLUSTER {cluster['cluster_id']} RESULT =========================================")
-        print(analysis)
-        print("="*60)
+        # Print analysis only if flag is set
+        if args.show_agent_output:
+            print(f"\n=== CLUSTER {cluster['cluster_id']} RESULT =========================================")
+            print(analysis)
+            print("="*60)
     
     # Save results if output file specified
+    output_dir = os.path.dirname(args.output) if args.output else '.'
     if args.output:
         with open(args.output, 'w', encoding='utf-8') as f:
             json.dump(results, f, indent=2, ensure_ascii=False)
         print(f"\n✓ Analysis results saved to {args.output}")
+    
+    # Save code changes
+    if all_code_changes:
+        changes_file = save_code_changes(all_code_changes, output_dir)
+        print(f"✓ Code changes saved to {changes_file}")
+        
+        # Show diffs if requested
+        if args.show_diff:
+            print("\n" + "-"*60)
+            print("CODE CHANGE DIFFS")
+            print("-"*60)
+            for change in all_code_changes:
+                print(f"\n--- Function: {change['function_id']} ---")
+                print(f"File: {change['file_path']}")
+                diff = generate_diff(
+                    change['original_code'],
+                    change['modified_code'],
+                    change['file_path'],
+                    change['function_id']
+                )
+                colorized_diff = colorize_diff(diff)
+                print(colorized_diff)
+        
+        # Apply changes if requested
+        if args.apply_refactor:
+            print("\n" + "-"*60)
+            print("APPLYING REFACTORING CHANGES")
+            print("-"*60)
+            applied_count = 0
+            failed_count = 0
+            for change in all_code_changes:
+                print(f"\nApplying changes to {change['function_id']}...")
+                success, message = apply_code_change(
+                    change['file_path'],
+                    change['original_code'],
+                    change['modified_code'],
+                    args.codebase_path
+                )
+                if success:
+                    print(f"  ✓ {message}")
+                    applied_count += 1
+                else:
+                    print(f"  ✗ {message}")
+                    failed_count += 1
+            print(f"\n✓ Refactoring complete: {applied_count} applied, {failed_count} failed")
+    else:
+        print("\nNo code changes found in analysis.")
     
     print("\n✓ All clusters analyzed!")
 

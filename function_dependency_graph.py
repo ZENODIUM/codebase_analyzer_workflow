@@ -645,20 +645,20 @@ def visualize_graph(graph: nx.DiGraph, function_info: Dict[str, Dict],
             print(f"    Examples: {unmatched_nodes[:5]}")
         
         # Show some examples of similarity counts with details
-        print(f"\nSample similarity counts (threshold: {similarity_threshold}):")
-        example_count = 0
-        for node, count in similarity_counts.items():
-            if count > 0 and example_count < 10:
-                # Show which similar functions are above threshold
-                normalized = normalize_func_id(node)
-                func_id_to_check = normalized if normalized in similarity_results else node
-                if func_id_to_check in similarity_results:
-                    similar_funcs = similarity_results[func_id_to_check][:5]
-                    above_threshold = [f"{item['id'].split('::')[-1]}({item['score']:.3f})" 
-                                      for item in similar_funcs if item.get('score', 0) >= similarity_threshold]
-                    print(f"  {node.split('::')[-1]}: {count} similar above threshold")
-                    print(f"    Above threshold: {', '.join(above_threshold)}")
-                    example_count += 1
+        # print(f"\nSample similarity counts (threshold: {similarity_threshold}):")
+        # example_count = 0
+        # for node, count in similarity_counts.items():
+        #     if count > 0 and example_count < 10:
+        #         # Show which similar functions are above threshold
+        #         normalized = normalize_func_id(node)
+        #         func_id_to_check = normalized if normalized in similarity_results else node
+        #         if func_id_to_check in similarity_results:
+        #             similar_funcs = similarity_results[func_id_to_check][:5]
+        #             above_threshold = [f"{item['id'].split('::')[-1]}({item['score']:.3f})" 
+        #                               for item in similar_funcs if item.get('score', 0) >= similarity_threshold]
+        #             print(f"  {node.split('::')[-1]}: {count} similar above threshold")
+        #             print(f"    Above threshold: {', '.join(above_threshold)}")
+        #             example_count += 1
     
     # Draw nodes
     nx.draw_networkx_nodes(graph, pos, 
@@ -705,19 +705,14 @@ def visualize_graph(graph: nx.DiGraph, function_info: Dict[str, Dict],
     # Save figure
     plt.savefig(output_file, dpi=300, bbox_inches='tight')
     print(f"✓ Graph saved to {output_file}")
-    
-    # Also try to display if possible
-    try:
-        plt.show()
-    except:
-        print("(Graph display not available in this environment)")
+    plt.close()  # Close figure to free memory
 
 
 def print_graph_stats(graph: nx.DiGraph, function_info: Dict[str, Dict]):
     """Print statistics about the dependency graph."""
-    print("\n" + "="*60)
+    print("\n" + "-"*60)
     print("Graph Statistics:")
-    print("="*60)
+    print("-"*60)
     print(f"Total functions: {len(graph.nodes())}")
     print(f"Total relationships: {len(graph.edges())}")
     
@@ -730,23 +725,23 @@ def print_graph_stats(graph: nx.DiGraph, function_info: Dict[str, Dict]):
             print(f"  {func}: called by {count} function(s)")
     
     # Functions that call the most (out-degree)
-    out_degrees = dict(graph.out_degree())
-    top_callers = sorted(out_degrees.items(), key=lambda x: x[1], reverse=True)[:5]
-    if top_callers:
-        print(f"\nFunctions that call the most (out-degree):")
-        for func, count in top_callers:
-            print(f"  {func}: calls {count} function(s)")
+    # out_degrees = dict(graph.out_degree())
+    # top_callers = sorted(out_degrees.items(), key=lambda x: x[1], reverse=True)[:5]
+    # if top_callers:
+    #     print(f"\nFunctions that call the most (out-degree):")
+    #     for func, count in top_callers:
+    #         print(f"  {func}: calls {count} function(s)")
     
-    # Functions with no dependencies (leaf nodes)
-    leaf_nodes = [node for node in graph.nodes() if graph.out_degree(node) == 0]
-    if leaf_nodes:
-        print(f"\nLeaf functions (call no other functions): {len(leaf_nodes)}")
-        for node in leaf_nodes[:10]:
-            print(f"  {node}")
-        if len(leaf_nodes) > 10:
-            print(f"  ... and {len(leaf_nodes) - 10} more")
+    # # Functions with no dependencies (leaf nodes)
+    # leaf_nodes = [node for node in graph.nodes() if graph.out_degree(node) == 0]
+    # if leaf_nodes:
+    #     print(f"\nLeaf functions (call no other functions): {len(leaf_nodes)}")
+    #     for node in leaf_nodes[:10]:
+    #         print(f"  {node}")
+    #     if len(leaf_nodes) > 10:
+    #         print(f"  ... and {len(leaf_nodes) - 10} more")
     
-    print("="*60)
+    print("-"*60)
 
 
 def main():

@@ -43,7 +43,7 @@ def find_similar_documents(
         return
     
     # Get all documents
-    print("Fetching all documents...")
+    #print("Fetching all documents...")
     all_data = collection.get(include=["documents", "metadatas", "embeddings"])
     
     ids = all_data['ids']
@@ -65,8 +65,8 @@ def find_similar_documents(
         return
     
     print(f"✓ Found embeddings (dimension: {len(embeddings[0])})")
-    print(f"\nPerforming similarity search for each document (top {top_k})...")
-    print("This may take a while...\n")
+    #print(f"\nPerforming similarity search for each document (top {top_k})...")
+
     
     # Dictionary to store results: {document_id: [{"id": similar_id, "score": similarity_score}, ...]}
     similarity_results = {}
@@ -119,29 +119,29 @@ def find_similar_documents(
             print(f"\n✗ Error processing document {doc_id}: {e}")
             similarity_results[doc_id] = []
     
-    print(f"\n✓ Completed similarity search for all {total} documents")
+    #print(f"\n✓ Completed similarity search for all {total} documents")
     
     # Save results to JSON file
-    print(f"\nSaving results to {output_file}...")
+    #print(f"\nSaving results to {output_file}...")
     try:
         with open(output_file, 'w', encoding='utf-8') as f:
             json.dump(similarity_results, f, indent=2, ensure_ascii=False)
         print(f"✓ Results saved to {output_file}")
         
         # Print summary statistics
-        print("\n" + "="*60)
+        print("\n" + "-"*60)
         print("Summary:")
         print(f"  Total documents: {total}")
         print(f"  Documents with similar matches: {sum(1 for v in similarity_results.values() if len(v) > 0)}")
         print(f"  Average similar documents per doc: {sum(len(v) for v in similarity_results.values()) / total:.2f}")
-        print("="*60)
+        print("-"*60)
         
         # Show a sample result
         if similarity_results:
             sample_id = list(similarity_results.keys())[0]
             sample_result = similarity_results[sample_id]
             print(f"\nSample result for '{sample_id}':")
-            for item in sample_result[:3]:  # Show first 3
+            for item in sample_result[:1]:  # Show first 3
                 print(f"  - {item['id']}: similarity = {item['score']:.4f}")
             if len(sample_result) > 3:
                 print(f"  ... and {len(sample_result) - 3} more")

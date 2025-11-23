@@ -78,23 +78,33 @@ def build_similarity_graph(similarity_results: Dict[str, List[Dict]],
     return graph, node_info
 
 
-def get_connected_components(graph: nx.Graph) -> List[List[str]]:
-    """Get all connected components (clusters) from the graph."""
+def get_connected_components(graph: nx.Graph, min_size: int = 2) -> List[List[str]]:
+    """Get all connected components (clusters) from the graph.
+    
+    Args:
+        graph: NetworkX graph
+        min_size: Minimum cluster size to include (default: 2)
+    
+    Returns:
+        List of clusters with size >= min_size
+    """
     components = list(nx.connected_components(graph))
-    # Filter to only components with size >= 2
-    filtered_components = [list(comp) for comp in components if len(comp) >= 2]
+    # Filter to only components with size >= min_size
+    filtered_components = [list(comp) for comp in components if len(comp) >= min_size]
     return filtered_components
 
 
 def save_clusters_to_json(graph: nx.Graph, 
                           similarity_results: Dict[str, List[Dict]],
                           threshold: float,
-                          output_file: str) -> Dict:
+                          output_file: str,
+                          min_cluster_size: int = 2) -> Dict:
     """Save cluster information to JSON file."""
-    components = get_connected_components(graph)
+    components = get_connected_components(graph, min_cluster_size)
     
     clusters_data = {
         "threshold": threshold,
+        "min_cluster_size": min_cluster_size,
         "total_clusters": len(components),
         "total_functions": len(graph.nodes()),
         "clusters": []
@@ -147,7 +157,8 @@ def save_clusters_to_json(graph: nx.Graph,
 def visualize_similarity_clusters(graph: nx.Graph, 
                                   node_info: Dict,
                                   output_file: str = "similarity_cluster_graph.png",
-                                  threshold: float = 0.7):
+                                  threshold: float = 0.7,
+                                  min_cluster_size: int = 2):
     """
     Visualize the similarity cluster graph with connected components.
     
@@ -156,22 +167,23 @@ def visualize_similarity_clusters(graph: nx.Graph,
         node_info: Dictionary with node metadata
         output_file: Output image file path
         threshold: Similarity threshold used
+        min_cluster_size: Minimum cluster size to display (default: 2)
     """
     if len(graph.nodes()) == 0:
         print("No nodes in graph to visualize!")
         return
     
     # Get connected components (clusters)
-    components = get_connected_components(graph)
+    components = get_connected_components(graph, min_cluster_size)
     
-    print(f"\nFound {len(components)} cluster(s) (size >= 2)")
-    for i, comp in enumerate(components, 1):
-        print(f"  Cluster {i}: {len(comp)} functions")
-        # Show first few function names
-        func_names = [node_info[node]['name'] for node in comp[:5]]
-        print(f"    Functions: {', '.join(func_names)}")
-        if len(comp) > 5:
-            print(f"    ... and {len(comp) - 5} more")
+    # print(f"\nFound {len(components)} cluster(s) (size >= {min_cluster_size})")
+    # for i, comp in enumerate(components, 1):
+    #     print(f"  Cluster {i}: {len(comp)} functions")
+    #     # Show first few function names
+    #     func_names = [node_info[node]['name'] for node in comp[:5]]
+    #     print(f"    Functions: {', '.join(func_names)}")
+    #     if len(comp) > 5:
+    #         print(f"    ... and {len(comp) - 5} more")
     
     # Create figure
     fig, ax = plt.subplots(figsize=(20, 16))
@@ -190,10 +202,13 @@ def visualize_similarity_clusters(graph: nx.Graph,
     
     # Assign colors to components
     component_colors = {}
+    component_index_map = {}  # Map component to its index for legend matching
     for i, comp in enumerate(components):
         color = color_map(i % 20)
         for node in comp:
             component_colors[node] = color
+        # Store the index for this component (for legend matching)
+        component_index_map[tuple(sorted(comp))] = i
     
     # Color isolated nodes (size 1) gray
     isolated_color = '#CCCCCC'
@@ -235,12 +250,13 @@ def visualize_similarity_clusters(graph: nx.Graph,
                            font_weight='bold',
                            ax=ax)
     
-    # Create legend
+    # Create legend - use same color calculation as nodes
     legend_items = []
-    for i, comp in enumerate(components[:10], 1):  # Show first 10 clusters
+    for i, comp in enumerate(components[:10]):  # Show first 10 clusters (0-indexed)
+        # Use the same index calculation as component_colors
         color = color_map(i % 20)
         func_names = [node_info[node]['name'] for node in comp[:3]]
-        label = f"Cluster {i} ({len(comp)} functions): {', '.join(func_names)}"
+        label = f"Cluster {i+1} ({len(comp)} functions): {', '.join(func_names)}"
         if len(comp) > 3:
             label += "..."
         legend_items.append(mpatches.Patch(color=color, label=label))
@@ -261,7 +277,7 @@ def visualize_similarity_clusters(graph: nx.Graph,
     
     plt.title(f"Function Similarity Cluster Graph\n"
               f"{len(graph.nodes())} functions, {len(graph.edges())} similarity relationships, "
-              f"{len(components)} clusters (size >= 2)",
+              f"{len(components)} clusters (size >= {min_cluster_size})",
               fontsize=16, fontweight='bold', pad=20)
     plt.axis('off')
     plt.tight_layout()
@@ -269,24 +285,19 @@ def visualize_similarity_clusters(graph: nx.Graph,
     # Save figure
     plt.savefig(output_file, dpi=300, bbox_inches='tight')
     print(f"\n✓ Similarity cluster graph saved to {output_file}")
-    
-    # Try to display
-    try:
-        plt.show()
-    except:
-        print("(Graph display not available in this environment)")
+    plt.close()  # Close figure to free memory
 
 
-def print_cluster_statistics(graph: nx.Graph, node_info: Dict):
+def print_cluster_statistics(graph: nx.Graph, node_info: Dict, min_cluster_size: int = 2):
     """Print statistics about the similarity clusters."""
-    components = get_connected_components(graph)
+    components = get_connected_components(graph, min_cluster_size)
     
-    print("\n" + "="*60)
+    print("\n" + "-"*60)
     print("Similarity Cluster Statistics:")
-    print("="*60)
+    print("-"*60)
     print(f"Total functions: {len(graph.nodes())}")
     print(f"Total similarity relationships: {len(graph.edges())}")
-    print(f"Number of clusters (size >= 2): {len(components)}")
+    print(f"Number of clusters (size >= {min_cluster_size}): {len(components)}")
     
     if components:
         # Sort by size
@@ -300,16 +311,16 @@ def print_cluster_statistics(graph: nx.Graph, node_info: Dict):
                 print(f"    ... and {len(comp) - 5} more")
     
     # Isolated nodes
-    isolated = [n for n in graph.nodes() 
-                if not any(n in comp for comp in components)]
-    if isolated:
-        print(f"\nIsolated functions (no similar functions above threshold): {len(isolated)}")
-        isolated_names = [node_info[n]['name'] for n in isolated[:10]]
-        print(f"  {', '.join(isolated_names)}")
-        if len(isolated) > 10:
-            print(f"  ... and {len(isolated) - 10} more")
+    # isolated = [n for n in graph.nodes() 
+    #             if not any(n in comp for comp in components)]
+    # if isolated:
+    #     print(f"\nIsolated functions (no similar functions above threshold): {len(isolated)}")
+    #     isolated_names = [node_info[n]['name'] for n in isolated[:10]]
+    #     print(f"  {', '.join(isolated_names)}")
+    #     if len(isolated) > 10:
+    #         print(f"  ... and {len(isolated) - 10} more")
     
-    print("="*60)
+    print("-"*60)
 
 
 def main():
@@ -350,6 +361,13 @@ Examples:
         help='Path to save clusters JSON file (optional)'
     )
     
+    parser.add_argument(
+        '--min-cluster-size',
+        type=int,
+        default=2,
+        help='Minimum cluster size to include (default: 2)'
+    )
+    
     args = parser.parse_args()
     
     # Load similarity results
@@ -362,14 +380,14 @@ Examples:
     graph, node_info = build_similarity_graph(similarity_results, args.threshold)
     
     # Print statistics
-    print_cluster_statistics(graph, node_info)
+    print_cluster_statistics(graph, node_info, args.min_cluster_size)
     
     # Save clusters to JSON if requested
     if args.clusters_json:
-        save_clusters_to_json(graph, similarity_results, args.threshold, args.clusters_json)
+        save_clusters_to_json(graph, similarity_results, args.threshold, args.clusters_json, args.min_cluster_size)
     
     # Visualize
-    visualize_similarity_clusters(graph, node_info, args.output, args.threshold)
+    visualize_similarity_clusters(graph, node_info, args.output, args.threshold, args.min_cluster_size)
     
     print(f"\n✓ Done! Cluster graph saved to {args.output}")
 
