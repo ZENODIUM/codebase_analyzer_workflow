@@ -1,0 +1,7 @@
+chromadb
+google-genai
+python-dotenv
+sentence-transformers
+networkx
+matplotlib
+

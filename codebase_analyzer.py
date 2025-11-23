@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""
+Complete Codebase Analyzer Workflow
+
+This script orchestrates the complete analysis workflow:
+1. Extract AST from codebase -> JSON
+2. Import to ChromaDB with embeddings
+3. Find similarity relationships
+4. Generate and visualize dependency graph
+"""
+
+import os
+import sys
+import argparse
+import subprocess
+import json
+from pathlib import Path
+from typing import Optional
+
+
+def run_command(cmd: list, description: str) -> bool:
+    """Run a command and return True if successful."""
+    print(f"\n{'='*60}")
+    print(f"Step: {description}")
+    print(f"{'='*60}")
+    print(f"Running: {' '.join(cmd)}")
+    print()
+    
+    try:
+        result = subprocess.run(cmd, check=True, capture_output=False)
+        return result.returncode == 0
+    except subprocess.CalledProcessError as e:
+        print(f"✗ Error: {description} failed with exit code {e.returncode}")
+        return False
+    except FileNotFoundError:
+        print(f"✗ Error: Command not found. Make sure Python is in your PATH.")
+        return False
+
+
+def check_dependencies():
+    """Check if required Python packages are installed."""
+    required_packages = [
+        'chromadb', 'google.genai', 'dotenv', 'networkx', 'matplotlib'
+    ]
+    missing = []
+    
+    for package in required_packages:
+        try:
+            if package == 'google.genai':
+                __import__('google.genai')
+            elif package == 'dotenv':
+                __import__('dotenv')
+            else:
+                __import__(package)
+        except ImportError:
+            missing.append(package)
+    
+    if missing:
+        print("⚠ Missing dependencies:")
+        for pkg in missing:
+            print(f"  - {pkg}")
+        print("\nInstall with: pip install -r requirements.txt")
+        return False
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Complete codebase analysis workflow",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+This script runs the complete analysis pipeline:
+1. Extract AST from codebase to JSON
+2. Import to ChromaDB with embeddings
+3. Find similarity relationships
+4. Generate dependency graph
+
+Examples:
+  python codebase_analyzer.py sample_project
+  python codebase_analyzer.py ./src --threshold 0.75
+  python codebase_analyzer.py myproject --output-dir ./analysis_results
+        """
+    )
+    
+    parser.add_argument(
+        'codebase_path',
+        type=str,
+        help='Path to the codebase directory to analyze'
+    )
+    
+    parser.add_argument(
+        '--output-dir',
+        type=str,
+        default='./analysis_output',
+        help='Output directory for all generated files (default: ./analysis_output)'
+    )
+    
+    parser.add_argument(
+        '--threshold',
+        type=float,
+        default=None,
+        help='Similarity threshold for graph coloring (default: prompt user)'
+    )
+    
+    parser.add_argument(
+        '--collection',
+        type=str,
+        default='python_codebase',
+        help='ChromaDB collection name (default: python_codebase)'
+    )
+    
+    parser.add_argument(
+        '--embedding',
+        choices=['gemini', 'sentence-transformers'],
+        default='gemini',
+        help='Embedding model to use (default: gemini)'
+    )
+    
+    parser.add_argument(
+        '--skip-extraction',
+        action='store_true',
+        help='Skip AST extraction (use existing JSON file)'
+    )
+    
+    parser.add_argument(
+        '--skip-import',
+        action='store_true',
+        help='Skip ChromaDB import (use existing database)'
+    )
+    
+    parser.add_argument(
+        '--skip-similarity',
+        action='store_true',
+        help='Skip similarity search (use existing similarity_results.json)'
+    )
+    
+    parser.add_argument(
+        '--json-file',
+        type=str,
+        help='Path to existing JSON file (if skipping extraction)'
+    )
+    
+    args = parser.parse_args()
+    
+    # Get script directory
+    script_dir = Path(__file__).parent.absolute()
+    
+    # Create output directory
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    
+    print("="*60)
+    print("Codebase Analyzer - Complete Workflow")
+    print("="*60)
+    print(f"Codebase: {args.codebase_path}")
+    print(f"Output directory: {output_dir}")
+    print()
+    
+    # Check dependencies
+    if not check_dependencies():
+        print("\n⚠ Please install missing dependencies first.")
+        response = input("Continue anyway? (y/n): ")
+        if response.lower() != 'y':
+            sys.exit(1)
+    
+    # Step 1: Extract AST to JSON
+    json_file = args.json_file or output_dir / "codebase_ast.json"
+    
+    if not args.skip_extraction:
+        if not Path(args.codebase_path).exists():
+            print(f"✗ Error: Codebase path does not exist: {args.codebase_path}")
+            sys.exit(1)
+        
+        print("\n" + "="*60)
+        print("STEP 1: Extracting AST from codebase")
+        print("="*60)
+        
+        cmd = [
+            sys.executable,
+            str(script_dir / "ast_extractor.py"),
+            args.codebase_path,
+            "--format", "json",
+            "--output", str(json_file)
+        ]
+        
+        if not run_command(cmd, "AST Extraction"):
+            print("✗ AST extraction failed. Exiting.")
+            sys.exit(1)
+        
+        print(f"✓ AST extracted to {json_file}")
+    else:
+        if args.json_file:
+            json_file = Path(args.json_file)
+        if not json_file.exists():
+            print(f"✗ Error: JSON file not found: {json_file}")
+            sys.exit(1)
+        print(f"✓ Using existing JSON file: {json_file}")
+    
+    # Step 2: Import to ChromaDB
+    chroma_db_dir = output_dir / "chroma_db"
+    
+    if not args.skip_import:
+        print("\n" + "="*60)
+        print("STEP 2: Importing to ChromaDB with embeddings")
+        print("="*60)
+        
+        cmd = [
+            sys.executable,
+            str(script_dir / "chroma_ast_importer.py"),
+            str(json_file),
+            "--collection", args.collection,
+            "--persist_dir", str(chroma_db_dir),
+            "--embedding", args.embedding
+        ]
+        
+        if not run_command(cmd, "ChromaDB Import"):
+            print("✗ ChromaDB import failed. Exiting.")
+            sys.exit(1)
+        
+        print(f"✓ Data imported to ChromaDB at {chroma_db_dir}")
+    else:
+        if not chroma_db_dir.exists():
+            print(f"✗ Error: ChromaDB directory not found: {chroma_db_dir}")
+            sys.exit(1)
+        print(f"✓ Using existing ChromaDB at {chroma_db_dir}")
+    
+    # Step 3: Similarity Search
+    similarity_json = output_dir / "similarity_results.json"
+    
+    if not args.skip_similarity:
+        print("\n" + "="*60)
+        print("STEP 3: Finding similarity relationships")
+        print("="*60)
+        
+        cmd = [
+            sys.executable,
+            str(script_dir / "similarity_search.py"),
+            "--collection", args.collection,
+            "--persist-dir", str(chroma_db_dir),
+            "--output", str(similarity_json)
+        ]
+        
+        if not run_command(cmd, "Similarity Search"):
+            print("✗ Similarity search failed. Exiting.")
+            sys.exit(1)
+        
+        print(f"✓ Similarity results saved to {similarity_json}")
+    else:
+        if not similarity_json.exists():
+            print(f"✗ Error: Similarity results file not found: {similarity_json}")
+            sys.exit(1)
+        print(f"✓ Using existing similarity results: {similarity_json}")
+    
+    # Step 4: Generate Dependency Graph
+    print("\n" + "="*60)
+    print("STEP 4: Generating dependency graph")
+    print("="*60)
+    
+    # Get threshold from user if not provided
+    threshold = args.threshold
+    if threshold is None:
+        print("\nEnter similarity threshold for graph coloring (0.0 - 1.0)")
+        print("Functions with more similar functions above this threshold will be colored differently.")
+        print("Recommended: 0.7")
+        while True:
+            try:
+                threshold_input = input("Threshold (default 0.7): ").strip()
+                if not threshold_input:
+                    threshold = 0.7
+                else:
+                    threshold = float(threshold_input)
+                if 0.0 <= threshold <= 1.0:
+                    break
+                else:
+                    print("Please enter a value between 0.0 and 1.0")
+            except ValueError:
+                print("Please enter a valid number")
+    
+    graph_output = output_dir / "dependency_graph.png"
+    graph_pkl = output_dir / "dependency_graph.pkl"
+    
+    cmd = [
+        sys.executable,
+        str(script_dir / "function_dependency_graph.py"),
+        str(json_file),
+        "--json",
+        "--output", str(graph_output),
+        "--similarity-json", str(similarity_json),
+        "--similarity-threshold", str(threshold),
+        "--save-graph", str(graph_pkl)
+    ]
+    
+    if not run_command(cmd, "Dependency Graph Generation"):
+        print("✗ Graph generation failed.")
+        sys.exit(1)
+    
+    print(f"✓ Dependency graph saved to {graph_output}")
+    print(f"✓ Graph data saved to {graph_pkl}")
+    
+    # Summary
+    print("\n" + "="*60)
+    print("WORKFLOW COMPLETE!")
+    print("="*60)
+    print(f"\nGenerated files in {output_dir}:")
+    print(f"  - {json_file.name} (AST extraction)")
+    print(f"  - {chroma_db_dir.name}/ (ChromaDB database)")
+    print(f"  - {similarity_json.name} (Similarity results)")
+    print(f"  - {graph_output.name} (Dependency graph)")
+    print(f"  - {graph_pkl.name} (Graph data for later use)")
+    print("\n✓ All done!")
+
+
+if __name__ == "__main__":
+    main()
+
