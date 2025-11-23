@@ -88,7 +88,9 @@ graph TB
 - Isolated nodes = unique functions with no similar code
 
 ### ChromaDB Vector Database
-![ChromaDB Viewer](docs/chromadb_screenshot.png)
+<img width="1879" height="777" alt="image" src="https://github.com/user-attachments/assets/4362f3e5-cd95-4974-bbf4-03f11b968cbb" />
+
+
 
 **What it contains:**
 - **Documents**: Each function stored as a document with full source code
@@ -389,7 +391,7 @@ Suggested Tests:
 ##  Environment Variables
 
 - **`GEMINI_API_KEY`** - Required for Gemini embeddings and LLM
-- **`OPENAI_API_KEY`** - Optional, for OpenAI embeddings (if using)
+
 
 ## 📄 License
 
