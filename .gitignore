@@ -1,2 +1,5 @@
 analysis_output
 sample_project
+.env
+.venv
+__pycache__
