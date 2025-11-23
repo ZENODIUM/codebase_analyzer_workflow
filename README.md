@@ -1,4 +1,5 @@
 # AI-Powered Codebase Analyzer & Refactoring Assistant
+<img width="672" height="362" alt="image" src="https://github.com/user-attachments/assets/2f76652b-6818-4d9f-b794-269d8e6c95e6" />
 
 ## Project Overview
 
@@ -53,7 +54,10 @@ graph TB
 ## Visualizations
 
 ### Dependency Graph
-![Dependency Graph](analysis_output/dependency_graph.png)
+
+<img width="5970" height="4781" alt="dependency_graph" src="https://github.com/user-attachments/assets/a2fe3cda-6594-4353-a702-d325a657a5a5" />
+
+
 
 **What it shows:**
 - Function call relationships (which functions call which)
@@ -68,7 +72,8 @@ graph TB
 - Node size = number of function calls made
 
 ### Similarity Cluster Graph
-![Similarity Cluster Graph](analysis_output/similarity_cluster_graph.png)
+
+<img width="5970" height="4781" alt="similarity_cluster_graph" src="https://github.com/user-attachments/assets/86514b3a-5eda-4b6a-8536-c3134aac9e18" />
 
 **What it shows:**
 - Similarity clusters (functions grouped by semantic similarity)
