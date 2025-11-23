@@ -1,5 +1,7 @@
 chromadb
 google-genai
+crewai
+crewai-tools
 python-dotenv
 sentence-transformers
 networkx

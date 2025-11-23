@@ -6,7 +6,8 @@ This script orchestrates the complete analysis workflow:
 1. Extract AST from codebase -> JSON
 2. Import to ChromaDB with embeddings
 3. Find similarity relationships
-4. Generate and visualize dependency graph
+4. Generate and visualize dependency graph (function calls)
+5. Generate and visualize similarity cluster graph (similarity clusters)
 """
 
 import os
@@ -297,6 +298,59 @@ Examples:
     print(f"✓ Dependency graph saved to {graph_output}")
     print(f"✓ Graph data saved to {graph_pkl}")
     
+    # Step 5: Generate Similarity Cluster Graph
+    print("\n" + "="*60)
+    print("STEP 5: Generating similarity cluster graph")
+    print("="*60)
+    
+    cluster_graph_output = output_dir / "similarity_cluster_graph.png"
+    clusters_json = output_dir / "clusters.json"
+    
+    cmd = [
+        sys.executable,
+        str(script_dir / "similarity_cluster_graph.py"),
+        str(similarity_json),
+        "--threshold", str(threshold),
+        "--output", str(cluster_graph_output),
+        "--clusters-json", str(clusters_json)
+    ]
+    
+    if not run_command(cmd, "Similarity Cluster Graph Generation"):
+        print("✗ Cluster graph generation failed.")
+        sys.exit(1)
+    
+    print(f"✓ Similarity cluster graph saved to {cluster_graph_output}")
+    print(f"✓ Clusters data saved to {clusters_json}")
+    
+    # Step 6: Analyze Clusters with AI Agent
+    print("\n" + "="*60)
+    print("STEP 6: Analyzing clusters with AI Agent")
+    print("="*60)
+    
+    cluster_analysis_output = output_dir / "cluster_analysis.txt"
+    
+    # Get the original codebase path (not output dir)
+    codebase_path = args.codebase_path
+    if not os.path.isabs(codebase_path):
+        codebase_path = os.path.abspath(codebase_path)
+    
+    cmd = [
+        sys.executable,
+        str(script_dir / "cluster_analyzer_agent.py"),
+        str(clusters_json),
+        "--ast-json", str(json_file),
+        "--similarity-json", str(similarity_json),
+        "--codebase-path", codebase_path,
+        "--threshold", str(threshold),
+        "--output", str(cluster_analysis_output)
+    ]
+    
+    if not run_command(cmd, "Cluster Analysis with AI Agent"):
+        print("✗ Cluster analysis failed.")
+        # Don't exit, as this is optional
+    else:
+        print(f"✓ Cluster analysis saved to {cluster_analysis_output}")
+    
     # Summary
     print("\n" + "="*60)
     print("WORKFLOW COMPLETE!")
@@ -307,6 +361,10 @@ Examples:
     print(f"  - {similarity_json.name} (Similarity results)")
     print(f"  - {graph_output.name} (Dependency graph)")
     print(f"  - {graph_pkl.name} (Graph data for later use)")
+    print(f"  - {cluster_graph_output.name} (Similarity cluster graph)")
+    print(f"  - {clusters_json.name} (Clusters data)")
+    if cluster_analysis_output.exists():
+        print(f"  - {cluster_analysis_output.name} (AI cluster analysis)")
     print("\n✓ All done!")
 
 
